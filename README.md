@@ -208,7 +208,7 @@ Using them is optional. The API knows nothing about them, they are staff policy 
 
 Classes marked `warn` are refused rather than silently issued as bans, because the API exposes no warning mutation. Issue those in game or in the dashboard.
 
-## Known rough edges
+## Be aware of
 
 - **Ban attribution.** `addBan` takes the account level id, and the API picks which of your account's profiles the ban is displayed under. If your account has more than one profile, the name in the ban history is not necessarily the one you signed in with, and nothing sent from the client changes that.
 - **`editBan` length.** `length` appears to be measured from the ban's `createdAt` rather than from now, which is why `editBan(length=1)` works as a crude unban. Setting two weeks on a three week old ban would expire it on the spot rather than extend it.
