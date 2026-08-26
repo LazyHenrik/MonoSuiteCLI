@@ -681,8 +681,24 @@ def user_name(record: Any, default: str = "-") -> str:
     return profile_name(record.get("user"), default)
 
 
+def cell(value: Any) -> str:
+    """Table cell text, with a dash for anything empty.
+
+    Nothing is trimmed here on purpose. rich folds a long value onto more
+    lines, which beats hiding the end of a ban reason behind an ellipsis.
+    """
+    if value is None:
+        return "-"
+    text = " ".join(str(value).split())
+    return text or "-"
+
+
 def shorten(text: Any, width: int = 60) -> str:
-    """Trim long free text so a table stays readable."""
+    """Trim long free text.
+
+    Only for places where one long value would wreck a layout, such as the
+    flags cell in the online players table. Table content goes through cell().
+    """
     if text is None:
         return "-"
     value = " ".join(str(text).split())
@@ -751,7 +767,7 @@ F_KICK = f"""
     {F_ADMIN}
 """
 F_NOTE = f"id content type createdAt updatedAt userId {F_ADMIN}"
-F_LOG = "id timestamp category message participants { id " + F_PROFILE + " }"
+F_LOG = "id timestamp category message participants { id steamId " + F_PROFILE + " }"
 F_ROLE = """
     id name color immunity aliases banTime inheritsId discordRoleId
     createdAt updatedAt
@@ -2384,7 +2400,7 @@ def flag_summary(player: dict) -> str:
     watched = player.get("watched") or []
     if watched:
         reason = watched[0].get("reason") if isinstance(watched[0], dict) else None
-        flags.append(f"[yellow]watched[/yellow] ({shorten(reason, 30)})" if reason else "[yellow]watched[/yellow]")
+        flags.append(f"[yellow]watched[/yellow] ({shorten(reason, 50)})" if reason else "[yellow]watched[/yellow]")
     active_bans = [b for b in player.get("bans") or [] if is_ban_active(b)]
     if active_bans:
         flags.append(f"[red]{len(active_bans)} active ban[/red]")
@@ -2401,7 +2417,12 @@ def flag_summary(player: dict) -> str:
 # Root command
 # ---------------------------------------------------------------------------
 
-@click.group(cls=MonoGroup, context_settings={"help_option_names": ["-h", "--help"]})
+@click.group(cls=MonoGroup, context_settings={
+    "help_option_names": ["-h", "--help"],
+    # click caps help at 80 columns unless told otherwise, so a wide
+    # terminal gets no benefit and the command list truncates early.
+    "max_content_width": 110,
+})
 @click.option("--token", help="Auth JWT. Overrides the environment and the config file.")
 @click.option("--server-id", "-s", help="Server UUID to work against.")
 @click.option("--group-id", "-g", help="Server group UUID. Worked out from the server when left off.")
@@ -2448,7 +2469,7 @@ def cli(ctx, token, server_id, group_id, org_id, browser, config_path, as_json,
 
 @cli.group()
 def auth():
-    """Sign in, check who you are, and manage the stored token."""
+    """Sign in and manage the stored token."""
 
 
 @auth.command("login")
@@ -2583,7 +2604,10 @@ def auth_token(ctx: Context):
 @click.option("--token", help="The JWT. Leave it off and you get a hidden prompt.")
 @pass_ctx
 def auth_set_token(ctx: Context, token):
-    """Store a token you pasted in yourself, for machines with no browser."""
+    """Store a token you pasted in yourself.
+
+    For machines with no browser to read a cookie from.
+    """
     token = token or click.prompt("Paste the token", hide_input=True)
     client = MonoSuiteClient(token.strip(), timeout=ctx.timeout)
     me = client.get_self()
@@ -2596,7 +2620,10 @@ def auth_set_token(ctx: Context, token):
 @click.option("--server-side", is_flag=True, help="Also invalidate the session at the API.")
 @pass_ctx
 def auth_logout(ctx: Context, server_side):
-    """Forget the stored token, and optionally kill the session for real."""
+    """Forget the stored token.
+
+    With --server-side it also invalidates the session at the API.
+    """
     if server_side:
         try:
             ctx.client().logout()
@@ -2635,14 +2662,17 @@ def auth_sessions(ctx: Context):
 
 @cli.group("config")
 def config_group():
-    """Read and write the settings file in your home directory."""
+    """Read and write the settings file."""
 
 
 @config_group.command("show")
 @click.option("--reveal", is_flag=True, help="Print the stored token in full.")
 @pass_ctx
 def config_show(ctx: Context, reveal):
-    """Show the saved settings. The token is masked unless you ask for it."""
+    """Show the saved settings.
+
+    The token is masked unless you pass --reveal.
+    """
     data = dict(ctx.config.data)
     if data.get("token") and not reveal:
         data["token"] = data["token"][:12] + "... (use --reveal to see it)"
@@ -2662,7 +2692,10 @@ def config_show(ctx: Context, reveal):
 @click.argument("value")
 @pass_ctx
 def config_set(ctx: Context, key, value):
-    """Save one setting, for example: config set server_id 0f0e...c21"""
+    """Save one setting.
+
+    For example: config set server_id 0f0e...c21
+    """
     if key not in CONFIG_KEYS:
         raise MonoSuiteError(f"Unknown key {key!r}. Known keys: {', '.join(CONFIG_KEYS)}")
     ctx.config.set(key, value)
@@ -2693,7 +2726,7 @@ def config_path_cmd(ctx: Context):
 
 @cli.group()
 def schema():
-    """Ask the API what it can do, straight from the live schema.
+    """Ask the API what it can do, live.
 
     Useful when something here stops matching the server, which does happen.
     Everything these commands print comes from introspection, not from this
@@ -2818,7 +2851,7 @@ def raw_cmd(ctx: Context, query, variables, vars_json):
 
 @cli.group("org")
 def org_group():
-    """Organizations, the thing that owns your server groups."""
+    """Organizations, which own your server groups."""
 
 
 @org_group.command("list")
@@ -2862,7 +2895,7 @@ def org_show(ctx: Context, org_id):
 
 @cli.group("group")
 def group_group():
-    """Server groups: the servers, roles and settings that live together."""
+    """Server groups: servers, roles and settings."""
 
 
 @group_group.command("list")
@@ -2887,7 +2920,7 @@ def group_list(ctx: Context, org_id):
 @group_group.command("show")
 @pass_ctx
 def group_show(ctx: Context):
-    """Show the current group, its servers, roles and your permissions."""
+    """Show the current group in detail."""
     group = ctx.client().get_group(ctx.require_group())
 
     def render():
@@ -2919,7 +2952,7 @@ def group_show(ctx: Context):
 @click.option("--mine", is_flag=True, help="Only the permissions you personally hold.")
 @pass_ctx
 def group_permissions(ctx: Context, mine):
-    """List permission nodes, either all of them or only yours."""
+    """List permission nodes, yours or all of them."""
     group_id = ctx.require_group()
     if mine:
         items = ctx.client().get_group(group_id).get("selfPermissions") or []
@@ -2970,7 +3003,7 @@ def group_set_config(ctx: Context, key, value):
 @click.option("--channels", is_flag=True, help="Show channels instead of roles.")
 @pass_ctx
 def group_discord(ctx: Context, channels):
-    """List the roles or channels of the linked Discord server."""
+    """List roles or channels on the linked Discord."""
     group_id = ctx.require_group()
     client = ctx.client()
     items = client.list_discord_channels(group_id) if channels else client.list_discord_roles(group_id)
@@ -2992,7 +3025,10 @@ def group_discord(ctx: Context, channels):
 @group_group.command("link-token", cls=MutatingCommand)
 @pass_ctx
 def group_link_token(ctx: Context):
-    """Generate a link token for this group, used when linking Discord."""
+    """Generate a link token for this group.
+
+    This is what the Discord link flow asks for.
+    """
     group_id = ctx.require_group()
     if not ctx.preview("Generate a link token", {"group": group_id}):
         return
@@ -3005,7 +3041,7 @@ def group_link_token(ctx: Context):
 
 @cli.group("server")
 def server_group():
-    """The server you are working against: status, players, categories."""
+    """Status, players and settings for one server."""
 
 
 @server_group.command("list")
@@ -3033,7 +3069,7 @@ def server_list(ctx: Context, group_id):
 @server_group.command("info")
 @pass_ctx
 def server_info(ctx: Context):
-    """Show the current server: address, status, group and lifetime totals."""
+    """Show address, status, group and lifetime totals."""
     server = ctx.client().get_server(ctx.require_server())
 
     def render():
@@ -3117,7 +3153,10 @@ def server_players(ctx: Context, sort, flagged):
 @server_group.command("categories")
 @pass_ctx
 def server_categories(ctx: Context):
-    """List the log categories this server emits, for use with logs --category."""
+    """List the log categories this server emits.
+
+    Feed them to logs search --category.
+    """
     categories = ctx.client().get_logging_categories(ctx.require_server())
     ctx.emit(categories, lambda: ctx.console.print("\n".join(categories) or "none"))
 
@@ -3125,7 +3164,7 @@ def server_categories(ctx: Context):
 @server_group.command("stats")
 @pass_ctx
 def server_stats(ctx: Context):
-    """Lifetime ban, kick and warning totals for this server."""
+    """Lifetime ban, kick and warning totals."""
     stats = ctx.client().get_server_stats(ctx.require_server())
 
     def render():
@@ -3140,7 +3179,7 @@ def server_stats(ctx: Context):
 @server_group.command("download-link", cls=MutatingCommand)
 @pass_ctx
 def server_download_link(ctx: Context):
-    """Generate a download link for this server's addon build."""
+    """Generate a download link for the addon build."""
     server_id = ctx.require_server()
     if not ctx.preview("Generate a download link", {"server": server_id}):
         return
@@ -3150,7 +3189,10 @@ def server_download_link(ctx: Context):
 @server_group.command("regenerate-key", cls=MutatingCommand)
 @pass_ctx
 def server_regenerate_key(ctx: Context):
-    """Issue a new server key. The running server loses the old one at once."""
+    """Issue a new server key.
+
+    The running server loses the old one immediately.
+    """
     server_id = ctx.require_server()
     if not ctx.preview(
         "Regenerate the server key",
@@ -3166,20 +3208,71 @@ def server_regenerate_key(ctx: Context):
 
 @cli.group("logs")
 def logs_group():
-    """Search the server logs, tail them live, and read the audit trail."""
+    """Search, tail and audit the server logs."""
 
 
-def _render_log_table(ctx: Context, entries: Sequence[dict], title: str) -> None:
+def _render_log_table(ctx: Context, entries: Sequence[dict], title: str,
+                      show_ids: bool = False) -> None:
     table = new_table("Time", "Category", "Message", "Players", title=title)
     for entry in entries:
-        players = ", ".join(profile_name(p) for p in entry.get("participants") or []) or "-"
+        people = entry.get("participants") or []
+        if show_ids:
+            players = "\n".join(
+                f"{profile_name(person)}  {steam_id_of(person)}  {person.get('id')}"
+                for person in people
+            )
+        else:
+            players = ", ".join(profile_name(person) for person in people)
         table.add_row(
             format_time(entry.get("timestamp"), with_seconds=True),
             str(entry.get("category", "-")),
-            shorten(entry.get("message"), 90),
-            shorten(players, 30),
+            cell(entry.get("message")),
+            cell(players),
         )
     ctx.console.print(table)
+
+
+def log_participants(entries: Sequence[dict]) -> List[dict]:
+    """The distinct players named across a set of log lines, in first seen order."""
+    seen = set()
+    people = []
+    for entry in entries:
+        for person in entry.get("participants") or []:
+            key = person.get("id")
+            if key and key not in seen:
+                seen.add(key)
+                people.append(person)
+    return people
+
+
+def pick_from_logs(ctx: Context, client: MonoSuiteClient, server_id: str,
+                   entries: Sequence[dict]) -> None:
+    """Turn a set of log lines into a list of players you can open.
+
+    Log lines carry their participants, ids included, so there is no lookup
+    needed between reading a line and acting on whoever is in it.
+    """
+    people = log_participants(entries)
+    if not people:
+        ctx.console.print("[yellow]No players are named in these lines.[/yellow]")
+        return
+
+    while True:
+        table = new_table("#", "Player", "Steam id", "Internal id",
+                          title=f"{len(people)} players in these lines")
+        for number, person in enumerate(people, 1):
+            table.add_row(str(number), profile_name(person),
+                          steam_id_of(person), str(person.get("id")))
+        ctx.console.print(table)
+
+        choice = click.prompt("Open which player? (number, or blank to stop)",
+                              default="", show_default=False).strip()
+        if not choice:
+            return
+        if not choice.isdigit() or not 1 <= int(choice) <= len(people):
+            ctx.console.print("[yellow]Pick a number from the list.[/yellow]")
+            continue
+        player_console(ctx, client, server_id, people[int(choice) - 1]["id"])
 
 
 @logs_group.command("search")
@@ -3191,17 +3284,31 @@ def _render_log_table(ctx: Context, entries: Sequence[dict], title: str) -> None
 @click.option("--limit", "-n", default=50, show_default=True, help="How many lines to fetch.")
 @click.option("--oldest-first", is_flag=True, help="Print oldest first instead of newest first.")
 @click.option("--pages", default=1, show_default=True, help="Follow the scroll id for this many pages.")
+@click.option("--ids", "show_ids", is_flag=True, help="Show Steam and internal ids for the players on each line.")
+@click.option("--pick", is_flag=True, help="List the players in the results and open one of them.")
 @pass_ctx
-def logs_search(ctx: Context, message, categories, players, limit, oldest_first, pages):
-    """Search the log. Everything is optional, so a bare call gets the latest lines.
+def logs_search(ctx: Context, message, categories, players, limit, oldest_first, pages,
+                show_ids, pick):
+    """Search the log.
+
+    Everything is optional, so a bare call gets the latest lines.
 
     \b
         logs search -n 20
         logs search -m "picked up" -c Pickup
         logs search -p 76561198000000000 --pages 3
+        logs search -m "rdm" --pick
+
+    --pick lists everyone named in the results, opens the one you choose, and
+    lets you watch, note or ban them without leaving the log.
     """
     client = ctx.client()
     server_id = ctx.require_server()
+    if pick:
+        if ctx.as_json:
+            raise MonoSuiteError("--pick is interactive, so it does not go with --json.")
+        if not sys.stdin.isatty():
+            raise MonoSuiteError("--pick needs a terminal it can prompt in.")
     participant_ids = [client.resolve_user_id(server_id, p) for p in players]
 
     result = client.get_logs(
@@ -3223,8 +3330,10 @@ def logs_search(ctx: Context, message, categories, players, limit, oldest_first,
 
     payload = {"total": result.get("total"), "scrollId": scroll_id, "logs": entries}
     ctx.emit(payload, lambda: _render_log_table(
-        ctx, entries, f"{len(entries)} of {result.get('total', '?')} log lines"
+        ctx, entries, f"{len(entries)} of {result.get('total', '?')} log lines", show_ids
     ))
+    if pick:
+        pick_from_logs(ctx, client, server_id, entries)
 
 
 @logs_group.command("follow")
@@ -3275,7 +3384,10 @@ def logs_follow(ctx: Context, interval, message, categories, limit):
 @logs_group.command("audit")
 @pass_ctx
 def logs_audit(ctx: Context):
-    """Show the audit trail, meaning admin actions rather than player actions."""
+    """Show the audit trail.
+
+    Admin actions rather than player actions.
+    """
     result = ctx.client().get_audit_logs(ctx.require_server())
     entries = result.get("logs") or []
     ctx.emit(result, lambda: _render_log_table(
@@ -3286,9 +3398,13 @@ def logs_audit(ctx: Context):
 @cli.command("activity")
 @click.option("--group", "whole_group", is_flag=True, help="Across the group instead of one server.")
 @click.option("--limit", "-n", default=50, show_default=True, help="How many entries (group mode only).")
+@click.option("--ids", "show_ids", is_flag=True, help="Show Steam and internal ids for the players on each line.")
 @pass_ctx
-def activity_cmd(ctx: Context, whole_group, limit):
-    """Show the recent activity feed for this server, or for the whole group."""
+def activity_cmd(ctx: Context, whole_group, limit, show_ids):
+    """Show the recent activity feed.
+
+    --group covers every server in the group instead of just this one.
+    """
     client = ctx.client()
     if whole_group:
         entries = client.get_group_recent_actions(ctx.require_group(), limit)
@@ -3296,7 +3412,7 @@ def activity_cmd(ctx: Context, whole_group, limit):
     else:
         entries = client.get_recent_actions(ctx.require_server())
         title = f"{len(entries)} recent actions"
-    ctx.emit(entries, lambda: _render_log_table(ctx, entries, title))
+    ctx.emit(entries, lambda: _render_log_table(ctx, entries, title, show_ids))
 
 
 # ---------------------------------------------------------------------------
@@ -3305,7 +3421,7 @@ def activity_cmd(ctx: Context, whole_group, limit):
 
 @cli.group("player")
 def player_group():
-    """Look players up: profile, history, punishments, notes, alts."""
+    """Look up players: history, punishments, notes."""
 
 
 @player_group.command("search")
@@ -3333,108 +3449,225 @@ def player_search(ctx: Context, name, everywhere, limit):
     ctx.emit(results, render)
 
 
+def render_player(ctx: Context, record: dict,
+                  sessions: Optional[Sequence[dict]] = None,
+                  relations: Optional[dict] = None) -> None:
+    """Print the whole player view: summary, then whatever history exists.
+
+    Shared by "player show" and by the picker in "logs search --pick" so the
+    two look the same. Empty sections are skipped rather than printed empty.
+    """
+    watched = record.get("watched") or []
+    print_kv(ctx.console, profile_name(record), [
+        ("Steam id", steam_id_of(record)),
+        ("Internal id", record.get("id")),
+        ("Steam profile", steam_profile_url(record) or "-"),
+        ("Role", (record.get("primaryRole") or {}).get("name", "-")),
+        ("Play time", format_playtime(record.get("playTime"))),
+        ("First seen", format_time(record.get("createdAt"))),
+        ("Last update", format_relative(record.get("updatedAt"))),
+        ("Watched", cell(watched[0].get("reason")) if watched else "no"),
+    ])
+
+    bans = record.get("bans") or []
+    if bans:
+        table = new_table("Ban id", "Reason", "Expires", "Admin", "State", title="Bans")
+        for ban in bans:
+            table.add_row(
+                str(ban.get("id")),
+                cell(ban.get("reason")),
+                format_time(ban.get("expire")) if ban.get("expire") else "permanent",
+                admin_name(ban),
+                "[red]active[/red]" if is_ban_active(ban) else "expired",
+            )
+        ctx.console.print(table)
+
+    warnings = record.get("warnings") or []
+    if warnings:
+        table = new_table("When", "Reason", "Points", "Admin", "Active", title="Warnings")
+        for warning in warnings:
+            table.add_row(
+                format_time(warning.get("createdAt")),
+                cell(warning.get("reason")),
+                str(warning.get("points", "-")),
+                admin_name(warning),
+                "yes" if warning.get("active") else "no",
+            )
+        ctx.console.print(table)
+
+    kicks = record.get("kicks") or []
+    if kicks:
+        table = new_table("When", "Reason", "Admin", title="Kicks")
+        for kick in kicks:
+            table.add_row(format_time(kick.get("createdAt")),
+                          cell(kick.get("reason")), admin_name(kick))
+        ctx.console.print(table)
+
+    notes = record.get("notes") or []
+    if notes:
+        table = new_table("Note id", "Type", "Content", "Admin", "When", title="Notes")
+        for note in notes:
+            table.add_row(
+                str(note.get("id")),
+                str(note.get("type", "-")),
+                cell(note.get("content")),
+                admin_name(note),
+                format_time(note.get("createdAt")),
+            )
+        ctx.console.print(table)
+
+    if sessions is not None:
+        table = new_table("Connected", "Left", "Length", title="Recent sessions")
+        for session in list(sessions)[-15:]:
+            started = parse_time(session.get("createdAt"))
+            ended = parse_time(session.get("endedAt"))
+            length = format_duration((ended - started).total_seconds()) if started and ended else "still on"
+            table.add_row(format_time(session.get("createdAt")),
+                          format_time(session.get("endedAt")) if ended else "-", length)
+        ctx.console.print(table)
+
+    if relations is not None:
+        data = relations or {}
+        table = new_table("Relation", "Player", "Steam id", title="Related accounts")
+        owner = data.get("familyOwner")
+        if owner:
+            table.add_row("family owner", profile_name(owner), steam_id_of(owner))
+        for child in data.get("familyChildren") or []:
+            table.add_row("family child", profile_name(child), steam_id_of(child))
+        for other in data.get("relatedAccounts") or []:
+            table.add_row("related", profile_name(other), steam_id_of(other))
+        if table.row_count:
+            ctx.console.print(table)
+        else:
+            ctx.console.print("[dim]No related accounts found.[/dim]")
+
+
+def player_console(ctx: Context, client: MonoSuiteClient, server_id: str,
+                   player_ref: str) -> None:
+    """Show a player and stay there, so you can act on what you just read.
+
+    Mutations go through the same preview and confirmation as the standalone
+    commands, so --dry-run and --yes behave identically here.
+    """
+    while True:
+        record = client.get_player(server_id, player_ref)
+        render_player(ctx, record)
+        choice = click.prompt(
+            "Action: [w]atch, [n]ote, [b]an, [r]efresh, [q]uit",
+            default="q", show_default=False,
+        ).strip().lower()[:1]
+
+        if choice in ("", "q"):
+            return
+        if choice == "r":
+            continue
+        try:
+            if choice == "w":
+                _console_watch(ctx, client, server_id, record)
+            elif choice == "n":
+                _console_note(ctx, client, server_id, record)
+            elif choice == "b":
+                _console_ban(ctx, client, server_id, record)
+            else:
+                ctx.console.print("[yellow]Not one of the options.[/yellow]")
+        except MonoSuiteError as error:
+            # A refused mutation should not throw you out of the player view.
+            ctx.console.print(f"[red]{error}[/red]")
+
+
+def _console_watch(ctx: Context, client: MonoSuiteClient, server_id: str, record: dict) -> None:
+    """Watch or unwatch from the player view."""
+    if record.get("watched"):
+        if not click.confirm("Already watched. Clear the flag?", default=False):
+            return
+        if ctx.preview("Stop watching a player", {"player": profile_name(record)}):
+            client.clear_watched(server_id, record["id"])
+            ctx.console.print("[green]Watch cleared.[/green]")
+        return
+
+    reason = click.prompt("Watch reason", default="", show_default=False).strip()
+    if not reason:
+        return
+    if ctx.preview("Watch a player", {"player": profile_name(record), "reason": reason}):
+        client.set_watched(server_id, record["id"], reason)
+        ctx.console.print("[green]Player is now watched.[/green]")
+
+
+def _console_note(ctx: Context, client: MonoSuiteClient, server_id: str, record: dict) -> None:
+    """Add a note from the player view."""
+    content = click.prompt("Note", default="", show_default=False).strip()
+    if not content:
+        return
+    note_type = click.prompt(
+        "Type", default="Neutral",
+        type=click.Choice(NOTE_TYPES, case_sensitive=False),
+    ).capitalize()
+    group_id = ctx.require_group()
+    if ctx.preview("Add a note", {
+        "player": profile_name(record),
+        "type": note_type,
+        "content": cell(content),
+    }):
+        client.create_note(group_id, record["id"], content, note_type)
+        ctx.console.print("[green]Note added.[/green]")
+
+
+def _console_ban(ctx: Context, client: MonoSuiteClient, server_id: str, record: dict) -> None:
+    """Ban from the player view.
+
+    Deliberately plain: reason, length, scope. Templates live on "ban add -t",
+    where there is room to argue with the choice before it goes through.
+    """
+    reason = click.prompt("Ban reason", default="", show_default=False).strip()
+    if not reason:
+        return
+    seconds = parse_duration(
+        click.prompt("Length (7d, 2w, 1mo, perm)", default="perm")
+    )
+    group_wide = click.confirm("Apply across the whole group?", default=False)
+    if ctx.preview("Ban a player", {
+        "player": f"{profile_name(record)} ({steam_id_of(record)})",
+        "reason": reason,
+        "duration": format_duration(seconds),
+        "scope": "every server in the group" if group_wide else "this server",
+    }):
+        result = client.add_ban(server_id, record["id"], reason, seconds, group_wide)
+        ctx.console.print(f"[green]Banned.[/green] Ban id {result.get('id')}")
+
+
 @player_group.command("show")
 @click.argument("player")
 @click.option("--sessions", "show_sessions", is_flag=True, help="Also list recent sessions.")
 @click.option("--relations", is_flag=True, help="Also list family sharing and related accounts.")
+@click.option("--pick", is_flag=True, help="Stay open afterwards so you can watch, note or ban.")
 @pass_ctx
-def player_show(ctx: Context, player, show_sessions, relations):
-    """Show everything about one player. Takes a Steam id, a name or an internal id."""
+def player_show(ctx: Context, player, show_sessions, relations, pick):
+    """Show everything about one player.
+
+    Takes a Steam id, a name or an internal id. With --pick it stays open
+    afterwards and offers watch, note and ban.
+    """
     client = ctx.client()
     server_id = ctx.require_server()
+
+    if pick:
+        if ctx.as_json:
+            raise MonoSuiteError("--pick is interactive, so it does not go with --json.")
+        if not sys.stdin.isatty():
+            raise MonoSuiteError("--pick needs a terminal it can prompt in.")
+        player_console(ctx, client, server_id, player)
+        return
+
     record = client.get_player(server_id, player)
     payload = dict(record)
+    sessions = client.get_player_sessions(server_id, player) if show_sessions else None
+    relation_data = client.get_player_relations(server_id, player) if relations else None
+    if sessions is not None:
+        payload["sessions"] = sessions
+    if relation_data is not None:
+        payload["relations"] = relation_data
 
-    if show_sessions:
-        payload["sessions"] = client.get_player_sessions(server_id, player)
-    if relations:
-        payload["relations"] = client.get_player_relations(server_id, player)
-
-    def render():
-        watched = record.get("watched") or []
-        print_kv(ctx.console, profile_name(record), [
-            ("Steam id", steam_id_of(record)),
-            ("Internal id", record.get("id")),
-            ("Steam profile", steam_profile_url(record) or "-"),
-            ("Role", (record.get("primaryRole") or {}).get("name", "-")),
-            ("Play time", format_playtime(record.get("playTime"))),
-            ("First seen", format_time(record.get("createdAt"))),
-            ("Last update", format_relative(record.get("updatedAt"))),
-            ("Watched", shorten(watched[0].get("reason"), 60) if watched else "no"),
-        ])
-
-        bans = record.get("bans") or []
-        if bans:
-            table = new_table("Ban id", "Reason", "Expires", "Admin", "State", title="Bans")
-            for ban in bans:
-                table.add_row(
-                    str(ban.get("id")),
-                    shorten(ban.get("reason"), 40),
-                    format_time(ban.get("expire")) if ban.get("expire") else "permanent",
-                    admin_name(ban),
-                    "[red]active[/red]" if is_ban_active(ban) else "expired",
-                )
-            ctx.console.print(table)
-
-        warnings = record.get("warnings") or []
-        if warnings:
-            table = new_table("When", "Reason", "Points", "Admin", "Active", title="Warnings")
-            for warning in warnings:
-                table.add_row(
-                    format_time(warning.get("createdAt")),
-                    shorten(warning.get("reason"), 40),
-                    str(warning.get("points", "-")),
-                    admin_name(warning),
-                    "yes" if warning.get("active") else "no",
-                )
-            ctx.console.print(table)
-
-        kicks = record.get("kicks") or []
-        if kicks:
-            table = new_table("When", "Reason", "Admin", title="Kicks")
-            for kick in kicks:
-                table.add_row(format_time(kick.get("createdAt")),
-                              shorten(kick.get("reason"), 50), admin_name(kick))
-            ctx.console.print(table)
-
-        notes = record.get("notes") or []
-        if notes:
-            table = new_table("Note id", "Type", "Content", "Admin", "When", title="Notes")
-            for note in notes:
-                table.add_row(
-                    str(note.get("id")),
-                    str(note.get("type", "-")),
-                    shorten(note.get("content"), 50),
-                    admin_name(note),
-                    format_time(note.get("createdAt")),
-                )
-            ctx.console.print(table)
-
-        if show_sessions:
-            table = new_table("Connected", "Left", "Length", title="Recent sessions")
-            for session in (payload.get("sessions") or [])[-15:]:
-                started = parse_time(session.get("createdAt"))
-                ended = parse_time(session.get("endedAt"))
-                length = format_duration((ended - started).total_seconds()) if started and ended else "still on"
-                table.add_row(format_time(session.get("createdAt")),
-                              format_time(session.get("endedAt")) if ended else "-", length)
-            ctx.console.print(table)
-
-        if relations:
-            data = payload.get("relations") or {}
-            table = new_table("Relation", "Player", "Steam id", title="Related accounts")
-            owner = data.get("familyOwner")
-            if owner:
-                table.add_row("family owner", profile_name(owner), steam_id_of(owner))
-            for child in data.get("familyChildren") or []:
-                table.add_row("family child", profile_name(child), steam_id_of(child))
-            for other in data.get("relatedAccounts") or []:
-                table.add_row("related", profile_name(other), steam_id_of(other))
-            if table.row_count:
-                ctx.console.print(table)
-            else:
-                ctx.console.print("[dim]No related accounts found.[/dim]")
-    ctx.emit(payload, render)
+    ctx.emit(payload, lambda: render_player(ctx, record, sessions, relation_data))
 
 
 @player_group.command("sessions")
@@ -3462,7 +3695,7 @@ def player_sessions(ctx: Context, player, limit):
 @click.argument("player")
 @pass_ctx
 def player_screenshots(ctx: Context, player):
-    """List screenshots taken of a player, with their CDN links."""
+    """List screenshots taken of a player."""
     extras = ctx.client().get_player_extras(ctx.require_server(), player)
     shots = extras.get("screenshots") or []
 
@@ -3481,7 +3714,7 @@ def player_screenshots(ctx: Context, player):
 @click.argument("player")
 @pass_ctx
 def player_history(ctx: Context, player):
-    """Bans, kicks and warnings for one player, in one timeline."""
+    """Bans, kicks and warnings in one timeline."""
     punishments = ctx.client().get_player_punishments(ctx.require_server(), player)
 
     def render():
@@ -3500,7 +3733,7 @@ def player_history(ctx: Context, player):
             table.add_row(
                 format_time(item.get("createdAt")),
                 str(kind),
-                shorten(item.get("reason"), 45),
+                cell(item.get("reason")),
                 admin_name(item),
                 detail,
             )
@@ -3558,7 +3791,10 @@ def ban_group():
 @click.option("--limit", "-n", default=50, show_default=True, help="Maximum rows (group mode pages server side).")
 @pass_ctx
 def ban_list(ctx: Context, show_expired, whole_group, limit):
-    """List bans, active only unless you ask for the expired ones too."""
+    """List bans.
+
+    Active ones only, unless you ask for the expired ones too.
+    """
     client = ctx.client()
     if whole_group:
         result = client.get_group_bans(ctx.require_group(), limit=limit)
@@ -3582,7 +3818,7 @@ def ban_list(ctx: Context, show_expired, whole_group, limit):
                 expires = "permanent"
             table.add_row(
                 user_name(ban),
-                shorten(ban.get("reason"), 35),
+                cell(ban.get("reason")),
                 expires,
                 admin_name(ban),
                 "group" if ban.get("serverGroupWide") else "server",
@@ -3740,7 +3976,7 @@ def ban_remove(ctx: Context, player, ban_id, reason, lift_all, legacy):
 
 @cli.group("blacklist")
 def blacklist_group():
-    """Blacklist entries, which match on a value such as an IP or hardware id."""
+    """Blacklist entries, matched on IP or hardware id."""
 
 
 @blacklist_group.command("list")
@@ -3762,8 +3998,8 @@ def blacklist_list(ctx: Context, show_expired):
         for entry in entries:
             table.add_row(
                 user_name(entry),
-                shorten(entry.get("value"), 24),
-                shorten(entry.get("reason"), 30),
+                cell(entry.get("value")),
+                cell(entry.get("reason")),
                 format_time(entry.get("expire")) if entry.get("expire") else "permanent",
                 admin_name(entry),
                 str(entry.get("id")),
@@ -3805,7 +4041,10 @@ def blacklist_add(ctx: Context, player, value, reason, duration):
 @click.argument("blacklist_id")
 @pass_ctx
 def blacklist_expire(ctx: Context, player, blacklist_id):
-    """Retire a blacklist entry. Needs the player it belongs to and the entry id."""
+    """Retire a blacklist entry.
+
+    Needs the player it belongs to as well as the entry id.
+    """
     client = ctx.client()
     server_id = ctx.require_server()
     record = client.find_player(server_id, player)
@@ -3820,7 +4059,7 @@ def blacklist_expire(ctx: Context, player, blacklist_id):
 
 @cli.group("watch")
 def watch_group():
-    """The watch list, for players you want flagged without punishing them."""
+    """Flag players without punishing them."""
 
 
 @watch_group.command("add", cls=MutatingCommand)
@@ -3866,14 +4105,17 @@ def watch_list(ctx: Context):
         table = new_table("Player", "Steam id", "Reason", title=f"{len(players)} watched and online")
         for player in players:
             watched = (player.get("watched") or [{}])[0]
-            table.add_row(profile_name(player), steam_id_of(player), shorten(watched.get("reason"), 60))
+            table.add_row(profile_name(player), steam_id_of(player), cell(watched.get("reason")))
         ctx.console.print(table)
     ctx.emit(players, render)
 
 
 @cli.group("note")
 def note_group():
-    """Notes attached to a player. They live on the group, not the server."""
+    """Notes attached to a player.
+
+    They live on the server group rather than on one server.
+    """
 
 
 @note_group.command("list")
@@ -3891,7 +4133,7 @@ def note_list(ctx: Context, player):
             table.add_row(
                 str(note.get("id")),
                 str(note.get("type", "-")),
-                shorten(note.get("content"), 60),
+                cell(note.get("content")),
                 admin_name(note),
                 format_time(note.get("createdAt")),
             )
@@ -3918,7 +4160,7 @@ def note_add(ctx: Context, player, content, note_type):
     if not ctx.preview("Add a note", {
         "player": profile_name(record),
         "type": note_type,
-        "content": shorten(content, 80),
+        "content": cell(content),
     }):
         return
     result = client.create_note(group_id, record["id"], content, note_type.capitalize())
@@ -3933,7 +4175,10 @@ def note_add(ctx: Context, player, content, note_type):
               default="Neutral", show_default=True, help="Tone of the note.")
 @pass_ctx
 def note_edit(ctx: Context, player, note_id, content, note_type):
-    """Rewrite a note. The API wants the type again, so pass it if it should stay."""
+    """Rewrite a note.
+
+    The API wants the type again, so pass it if it should stay the same.
+    """
     client = ctx.client()
     server_id = ctx.require_server()
     record = client.find_player(server_id, player)
@@ -3942,7 +4187,7 @@ def note_edit(ctx: Context, player, note_id, content, note_type):
         "player": profile_name(record),
         "note": note_id,
         "type": note_type,
-        "content": shorten(content, 80),
+        "content": cell(content),
     }):
         return
     client.edit_note(note_id, record["id"], group_id, content, note_type.capitalize())
@@ -3971,7 +4216,7 @@ def note_delete(ctx: Context, player, note_id):
 
 @cli.group("role")
 def role_group():
-    """Roles in the group: list, create, edit, delete, sync with Discord."""
+    """Roles: list, create, edit, delete, sync."""
 
 
 @role_group.command("list")
@@ -4056,7 +4301,10 @@ def role_create(ctx: Context, name, immunity, color, aliases, inherits_id, permi
 @click.option("--discord-role-id", help="New linked Discord role.")
 @pass_ctx
 def role_edit(ctx: Context, role_id, name, immunity, color, aliases, inherits_id, permissions, discord_role_id):
-    """Edit a role. Lists you pass replace what was there, they do not add to it."""
+    """Edit a role.
+
+    Lists you pass replace what was there, they do not add to it.
+    """
     group_id = ctx.require_group()
     fields = {
         "name": name,
@@ -4080,7 +4328,10 @@ def role_edit(ctx: Context, role_id, name, immunity, color, aliases, inherits_id
 @click.argument("role_id")
 @pass_ctx
 def role_delete(ctx: Context, role_id):
-    """Delete a role. Everyone holding it simply stops holding it."""
+    """Delete a role.
+
+    Everyone holding it simply stops holding it.
+    """
     group_id = ctx.require_group()
     if not ctx.preview("Delete a role", {"role": role_id}):
         return
@@ -4135,7 +4386,7 @@ def support_list(ctx: Context, org_id):
                           title=f"{len(requests)} tickets")
         for request in requests:
             table.add_row(
-                shorten(request.get("title"), 40),
+                cell(request.get("title")),
                 str(request.get("type", "-")),
                 str(request.get("status", "-")),
                 format_time(request.get("createdAt")),
@@ -4166,7 +4417,7 @@ def support_submit(ctx: Context, title, description, request_type, org_id, attac
 @click.option("--limit", "-n", default=25, show_default=True, help="How many to show.")
 @pass_ctx
 def notifications_cmd(ctx: Context, limit):
-    """Show recent push notifications raised for your account."""
+    """Show recent push notifications."""
     items = ctx.client().get_notifications(limit)
 
     def render():
@@ -4176,8 +4427,8 @@ def notifications_cmd(ctx: Context, limit):
             table.add_row(
                 format_time(item.get("createdAt")),
                 str(item.get("action", "-")),
-                shorten(item.get("title"), 30),
-                shorten(item.get("body"), 50),
+                cell(item.get("title")),
+                cell(item.get("body")),
                 str(item.get("status", "-")),
             )
         ctx.console.print(table)
@@ -4206,7 +4457,10 @@ def _template_entry(name: str, offense_class: Optional[str]) -> tuple:
 
 @cli.group("templates")
 def templates_group():
-    """The punishment ladder. Staff policy, not something the API enforces."""
+    """The punishment ladder.
+
+    Staff policy, not something the API enforces.
+    """
 
 
 @templates_group.command("list")
@@ -4242,7 +4496,10 @@ def templates_list(ctx: Context):
 @click.argument("name")
 @pass_ctx
 def templates_show(ctx: Context, name):
-    """Show one template in full, including the reason text it fills in."""
+    """Show one template in full.
+
+    Includes the reason text it fills in.
+    """
     matches = [key for key in BAN_TEMPLATES if key.lower() == name.lower()]
     if not matches:
         raise MonoSuiteError(f"No template called {name!r}. See: templates list")

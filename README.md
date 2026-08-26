@@ -110,6 +110,27 @@ Durations are written the short way: `7d`, `12h`, `2w`, `1mo`, `1d12h`, or `perm
 
 Run `monosuite --help` for the full command tree, and `monosuite <group> <command> --help` for any single one.
 
+## From a log line to the person in it
+
+Log lines carry their participants, ids included, so you never have to go and look someone up between reading a line and acting on it.
+
+```bash
+monosuite logs search -m "rdm" --pick
+```
+
+`--pick` lists everyone named in the results, opens the one you choose, and leaves you in their player view with the usual history in front of you. From there `w` watches, `n` adds a note and `b` bans, each with the same preview and confirmation as the standalone command, so `--dry-run` and `--yes` still behave as you expect. `q` goes back to the list, and a blank line leaves.
+
+`player show <player> --pick` drops you straight into that same view without the log search.
+
+If you would rather do it yourself, `--ids` puts the Steam id and the internal id next to each name:
+
+```bash
+monosuite logs search -m "rdm" --ids
+monosuite activity --ids
+```
+
+Both ids also come through in `--json`, and `ban`, `watch` and `note` all accept an internal id wherever they accept a Steam id.
+
 ## Scripting it
 
 Every command takes `--json` and prints exactly what the API returned, which makes `jq` the natural partner:
@@ -208,7 +229,7 @@ Using them is optional. The API knows nothing about them, they are staff policy 
 
 Classes marked `warn` are refused rather than silently issued as bans, because the API exposes no warning mutation. Issue those in game or in the dashboard.
 
-## Be aware of
+## Known rough edges
 
 - **Ban attribution.** `addBan` takes the account level id, and the API picks which of your account's profiles the ban is displayed under. If your account has more than one profile, the name in the ban history is not necessarily the one you signed in with, and nothing sent from the client changes that.
 - **`editBan` length.** `length` appears to be measured from the ban's `createdAt` rather than from now, which is why `editBan(length=1)` works as a crude unban. Setting two weeks on a three week old ban would expire it on the spot rather than extend it.
