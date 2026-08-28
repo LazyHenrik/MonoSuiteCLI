@@ -237,7 +237,6 @@ Classes marked `warn` are refused rather than silently issued as bans, because t
 ## Known rough edges
 
 - **Ban attribution.** `addBan` takes the account level id, and the API picks which of your account's profiles the ban is displayed under. If your account has more than one profile, the name in the ban history is not necessarily the one you signed in with, and nothing sent from the client changes that.
-- **Length is in minutes.** `addBan` and `editBan` count in minutes. Sending seconds gives a ban sixty times too long, which is not obvious until a player asks why a one month ban runs to 2031. The CLI converts and shows the converted value before sending.
 - **`editBan` restarts the clock.** The new expiry is measured from the moment of the edit, not from when the ban was created, so editing a three week old ban to two weeks gives two weeks from now. It is also why `editBan(length=1)` expires a ban on the spot.
 - **Blacklist `value` is a category id**, not an IP or a hardware id. The numbers mean something in your own gamemode, and the same id can appear as a bare word in older entries. Check what a number is used for with `blacklist list` before sending it.
 - **Blacklist length units are unverified.** The CLI converts to minutes on the assumption that blacklists count like bans do. Nobody has confirmed that.
