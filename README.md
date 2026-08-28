@@ -23,7 +23,7 @@ $ monosuite server players
 ## Install
 
 ```bash
-git clone https://github.com/<you>/monosuite-cli.git
+git clone https://github.com/LazyHenrik/monosuite-cli.git
 cd monosuite-cli
 pip install -r requirements.txt
 pip install browser-cookie3      # optional, for "auth login"
@@ -103,10 +103,12 @@ monosuite ban list
 monosuite ban remove 76561198000000000 -r "Appeal accepted"
 monosuite watch add 76561198000000000 -r "Watch for alt behaviour"
 monosuite note add 76561198000000000 "Warned about mic spam" --type Negative
-monosuite blacklist add 76561198000000000 192.0.2.44 -r "Ban evasion"
+monosuite blacklist add 76561198000000000 248 -r "Mic spam"      # 248 is a category id, see below
 ```
 
 Durations are written the short way: `7d`, `12h`, `2w`, `1mo`, `1d12h`, or `perm`. A bare number counts as seconds.
+
+The API counts ban length in **minutes**, not seconds. The CLI converts for you, and the confirmation prints both, so `-d 7d` shows `length 10,080 (the API counts minutes)`. If you ever call `addBan` yourself, that conversion is on you. A ban length over five years is refused outright, since it has never once been what somebody meant.
 
 Run `monosuite --help` for the full command tree, and `monosuite <group> <command> --help` for any single one.
 
@@ -141,8 +143,11 @@ monosuite server players --json \
   | jq -r '.[] | select(.watched | length > 0) | .steamId'
 
 # how many bans this week
-monosuite ban list --json | jq '[.[] | select(.createdAt > (now - 604800) * 1000)] | length'
+monosuite ban list --expired -n 1000 --json \
+  | jq '[.[] | select(.createdAt > (now - 604800) * 1000)] | length'
 ```
+
+Timestamps on bans, players and notes are unix **milliseconds**, while log lines use **seconds**, so a jq filter that works on one will silently return nothing on the other. `ban list` also shows active bans only unless you pass `--expired`, and the endpoint behind it returns at most 100 rows however high you set `-n`. For anything historical, page `group.bans(limit:, offset:)` through `raw` instead.
 
 `--json` works before or after the command name, so both `monosuite --json ban list` and `monosuite ban list --json` are fine.
 
@@ -232,7 +237,11 @@ Classes marked `warn` are refused rather than silently issued as bans, because t
 ## Known rough edges
 
 - **Ban attribution.** `addBan` takes the account level id, and the API picks which of your account's profiles the ban is displayed under. If your account has more than one profile, the name in the ban history is not necessarily the one you signed in with, and nothing sent from the client changes that.
-- **`editBan` length.** `length` appears to be measured from the ban's `createdAt` rather than from now, which is why `editBan(length=1)` works as a crude unban. Setting two weeks on a three week old ban would expire it on the spot rather than extend it.
+- **Length is in minutes.** `addBan` and `editBan` count in minutes. Sending seconds gives a ban sixty times too long, which is not obvious until a player asks why a one month ban runs to 2031. The CLI converts and shows the converted value before sending.
+- **`editBan` restarts the clock.** The new expiry is measured from the moment of the edit, not from when the ban was created, so editing a three week old ban to two weeks gives two weeks from now. It is also why `editBan(length=1)` expires a ban on the spot.
+- **Blacklist `value` is a category id**, not an IP or a hardware id. The numbers mean something in your own gamemode, and the same id can appear as a bare word in older entries. Check what a number is used for with `blacklist list` before sending it.
+- **Blacklist length units are unverified.** The CLI converts to minutes on the assumption that blacklists count like bans do. Nobody has confirmed that.
+- **`server.bans` returns at most 100 rows** while reporting the true total, and has no limit or offset argument. `group.bans(limit:, offset:)` is the paged view.
 - **No warnings or kicks.** The API has queries for both but no mutations, so this tool can read them and not issue them.
 - **Watch list.** There is no query for the whole list, so `watch list` shows watched players who are currently online. For an offline player, `player show` has the answer.
 - **`player(value:)`** is typed as a plain String and the dashboard puts names through it as well as Steam ids. Only Steam ids are tested here.

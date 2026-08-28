@@ -638,6 +638,41 @@ def format_playtime(seconds: Any) -> str:
     return f"{hours:,.0f}h" if hours >= 100 else f"{hours:,.1f}h"
 
 
+# The API measures punishment length in MINUTES. Everything else in this file
+# works in seconds, because that is what people mean when they write 7d, so the
+# conversion happens here and nowhere else. Getting this wrong is expensive: a
+# length sent in seconds produced a ban 60 times longer than intended, and the
+# player was the one who found out.
+SECONDS_PER_API_UNIT = 60
+
+# A timed ban longer than this is almost certainly a units mistake rather than
+# somebody's actual intention. Permanent bans are a separate thing and are sent
+# as a length of 0, so refusing here costs nothing real.
+MAX_BAN_SECONDS = 5 * 365 * 86400
+
+
+def seconds_to_api_length(seconds: float) -> float:
+    """Convert a duration in seconds to the minutes the API wants.
+
+    Zero stays zero, since that is how both sides spell permanent. Sub minute
+    lengths survive as a fraction, which the API accepts because length is a
+    Float, though it is not worth relying on for anything shorter than a minute.
+    """
+    value = float(seconds or 0)
+    return 0.0 if value <= 0 else value / SECONDS_PER_API_UNIT
+
+
+def check_ban_length(seconds: float) -> float:
+    """Reject a ban length that only makes sense as a units bug."""
+    value = float(seconds or 0)
+    if value > MAX_BAN_SECONDS:
+        raise MonoSuiteError(
+            f"A ban of {format_duration(value)} is longer than this tool will send. "
+            f"If you mean it to never expire, use a permanent ban (-d perm) instead."
+        )
+    return value
+
+
 def is_ban_active(ban: dict) -> bool:
     """Active means not lifted and either permanent or still in the future."""
     if not isinstance(ban, dict):
@@ -1644,7 +1679,11 @@ class MonoSuiteClient:
         length: float = 0,
         server_group_wide: bool = False,
     ) -> Dict[str, Any]:
-        """Ban a player. length is in seconds and 0 means permanent.
+        """Ban a player. length is in seconds here and 0 means permanent.
+
+        The API itself counts in minutes, so the value is converted on the way
+        out. Keeping this method in seconds means callers do not have to think
+        about it, and there is exactly one place to fix if the API ever changes.
 
         The ban is issued as the account behind the current token.
         """
@@ -1662,7 +1701,7 @@ class MonoSuiteClient:
             "userId": user_id,
             "adminId": self.resolve_admin_id(),
             "reason": reason,
-            "length": float(length),
+            "length": seconds_to_api_length(check_ban_length(length)),
             "serverGroupWide": bool(server_group_wide),
         }
         return self.execute(query, variables)["addBan"]
@@ -1677,10 +1716,14 @@ class MonoSuiteClient:
     ) -> Dict[str, Any]:
         """Change a ban in place. Only the arguments you pass get touched.
 
-        length looks to be measured from createdAt rather than from now, which
-        is why editBan(length=1) works as a poor man's unban. Worth confirming
-        before leaning on it: two weeks on a three week old ban would expire it
-        on the spot rather than extend it.
+        length is in seconds here and gets converted to the minutes the API
+        wants, same as add_ban.
+
+        The new expiry is measured from the moment of the edit, not from when
+        the ban was created. A ban created three weeks ago and edited to two
+        weeks therefore runs for two weeks from now, and editBan(length=1)
+        expires a ban more or less immediately, which is how the old unban
+        workaround did its job.
         """
         query = """
         mutation EditBan($serverId: ID!, $id: ID!, $reason: String,
@@ -1695,7 +1738,7 @@ class MonoSuiteClient:
         if reason is not None:
             variables["reason"] = reason
         if length is not None:
-            variables["length"] = float(length)
+            variables["length"] = seconds_to_api_length(check_ban_length(length))
         if server_group_wide is not None:
             variables["serverGroupWide"] = bool(server_group_wide)
         return self.execute(query, variables)["editBan"]
@@ -1726,7 +1769,17 @@ class MonoSuiteClient:
         reason: str,
         length: float = 0,
     ) -> Dict[str, Any]:
-        """Blacklist a value tied to a user, typically an IP or a hardware id."""
+        """Blacklist a value against a user.
+
+        value is a category id from your own gamemode rather than an IP or a
+        hardware id, so check what a number means before sending it. Run
+        "blacklist list" and look at which reasons cluster on which value.
+
+        length is in seconds here and is converted to minutes on the way out,
+        on the assumption that blacklists count the same way bans do. That part
+        is not confirmed. If a blacklist comes back 60 times too long or too
+        short, this is the line to look at.
+        """
         query = """
         mutation AddBlacklist($serverId: ID!, $userId: ID!, $value: String!,
                               $reason: String!, $length: Float!) {
@@ -1741,7 +1794,7 @@ class MonoSuiteClient:
             "userId": user_id,
             "value": value,
             "reason": reason,
-            "length": float(length),
+            "length": seconds_to_api_length(length),
         }
         return self.execute(query, variables)["addBlacklist"]
 
@@ -3629,6 +3682,7 @@ def _console_ban(ctx: Context, client: MonoSuiteClient, server_id: str, record: 
         "player": f"{profile_name(record)} ({steam_id_of(record)})",
         "reason": reason,
         "duration": format_duration(seconds),
+        "sent as": f"length {seconds_to_api_length(seconds):,.0f} (the API counts minutes)",
         "scope": "every server in the group" if group_wide else "this server",
     }):
         result = client.add_ban(server_id, record["id"], reason, seconds, group_wide)
@@ -3875,6 +3929,7 @@ def ban_add(ctx: Context, player, reason, duration, template, offense_class, gro
         "player": f"{profile_name(record)} ({steam_id_of(record) if record.get('steamId') else record['id']})",
         "reason": reason,
         "duration": format_duration(seconds),
+        "sent as": f"length {seconds_to_api_length(seconds):,.0f} (the API counts minutes)",
         "scope": "every server in the group" if group_wide else "this server",
     }):
         return
@@ -3889,14 +3944,15 @@ def ban_add(ctx: Context, player, reason, duration, template, offense_class, gro
 @ban_group.command("edit", cls=MutatingCommand)
 @click.argument("ban_id")
 @click.option("--reason", "-r", help="New reason.")
-@click.option("--duration", "-d", help="New length, measured from when the ban was created.")
+@click.option("--duration", "-d", help="New length, counted from now rather than from when the ban started.")
 @click.option("--group-wide/--server-only", "group_wide", default=None, help="Change the scope.")
 @pass_ctx
 def ban_edit(ctx: Context, ban_id, reason, duration, group_wide):
     """Change an existing ban.
 
-    Careful with --duration: the API measures it from the moment the ban was
-    created, not from now, so shortening an old ban can expire it on the spot.
+    Careful with --duration: the new expiry runs from the moment of the edit,
+    not from when the ban started. Editing a three week old ban to two weeks
+    gives the player two more weeks, it does not cut the ban short.
     """
     if reason is None and duration is None and group_wide is None:
         raise MonoSuiteError("Nothing to change. Pass --reason, --duration or a scope flag.")
@@ -3906,7 +3962,10 @@ def ban_edit(ctx: Context, ban_id, reason, duration, group_wide):
     if not ctx.preview("Edit a ban", {
         "ban id": ban_id,
         "reason": reason if reason is not None else "unchanged",
-        "duration": format_duration(seconds) if seconds is not None else "unchanged",
+        "duration": (f"{format_duration(seconds)} from now, not from when the ban started"
+                     if seconds is not None else "unchanged"),
+        "sent as": (f"length {seconds_to_api_length(seconds):,.0f} (the API counts minutes)"
+                    if seconds is not None else "unchanged"),
         "scope": "unchanged" if group_wide is None else ("group" if group_wide else "server"),
     }):
         return
@@ -4027,9 +4086,11 @@ def blacklist_add(ctx: Context, player, value, reason, duration):
 
     if not ctx.preview("Add a blacklist entry", {
         "player": profile_name(record),
-        "value": value,
+        "value": f"{value}  (a category id, not an IP. See: blacklist list)",
         "reason": reason,
         "duration": format_duration(seconds),
+        "sent as": (f"length {seconds_to_api_length(seconds):,.0f}, assuming blacklists "
+                    f"count in minutes like bans do, which is unconfirmed"),
     }):
         return
     result = client.add_blacklist(server_id, record["id"], value, reason, seconds)
